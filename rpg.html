@@ -442,3 +442,611 @@ function bfsDist(grid, sx, sy){
 
 function enterFloor(n){
   const grid=Array(ROWS).fill().map(()=>Array(COLS).fill('wall'));
+  let cx=1,cy=1; grid[cy][cx]='floor';
+  let count=1; const target=Math.floor(ROWS*COLS*0.46);
+  let attempts=0;
+  const floorTiles=()=>{ const arr=[]; for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++) if(grid[y][x]==='floor') arr.push([x,y]); return arr; };
+  while(count<target && attempts<4000){
+    attempts++;
+    const [dx,dy]=pick([[0,1],[0,-1],[1,0],[-1,0]]);
+    const nx=cx+dx, ny=cy+dy;
+    if(nx>=1&&nx<COLS-1&&ny>=1&&ny<ROWS-1){
+      cx=nx; cy=ny;
+      if(grid[cy][cx]==='wall'){grid[cy][cx]='floor'; count++;}
+    } else if(Math.random()<0.4){
+      const ft=floorTiles(); const t=pick(ft); cx=t[0]; cy=t[1];
+    }
+  }
+  const startX=1, startY=1;
+  const dist=bfsDist(grid,startX,startY);
+  let ft=floorTiles().filter(([x,y])=>!(x===startX&&y===startY));
+
+  const entities={}; // "x,y" -> {type:'enemy'|'chest', key/data}
+  const isBoss = n>=5;
+
+  if(isBoss){
+    // farthest tile becomes boss
+    ft.sort((a,b)=> dist[b[1]][b[0]]-dist[a[1]][a[0]]);
+    const [bx,by]=ft[0];
+    entities[bx+','+by]={type:'enemy', ekey:'dragon', hp:ENEMIES.dragon.hp, isBoss:true};
+    dungeon={floor:n, grid, px:startX, py:startY, entities, stairsAt:null, bossTile:bx+','+by, isBoss:true};
+  } else {
+    ft.sort((a,b)=> dist[b[1]][b[0]]-dist[a[1]][a[0]]);
+    const [sx,sy]=ft[0];
+    grid[sy][sx]='stairs';
+    let rest=ft.filter(([x,y])=>!(x===sx&&y===sy));
+    // enemies
+    const pool=Object.entries(ENEMIES).filter(([k,e])=>e.min<=n && !e.boss).map(([k])=>k);
+    const enemyCount=Math.min(3+n, 9);
+    for(let i=0;i<enemyCount && rest.length;i++){
+      const idx=rnd(0,rest.length-1); const [ex,ey]=rest.splice(idx,1)[0];
+      const ekey=pick(pool);
+      entities[ex+','+ey]={type:'enemy', ekey, hp:ENEMIES[ekey].hp};
+    }
+    // chests
+    const chestCount=Math.min(2+Math.floor(n/2), 4);
+    for(let i=0;i<chestCount && rest.length;i++){
+      const idx=rnd(0,rest.length-1); const [cx2,cy2]=rest.splice(idx,1)[0];
+      entities[cx2+','+cy2]={type:'chest', opened:false};
+    }
+    dungeon={floor:n, grid, px:startX, py:startY, entities, stairsAt:sx+','+sy, isBoss:false};
+  }
+  showScreen('screen-dungeon');
+  renderDungeon();
+}
+
+function tryMove(dx,dy){
+  if(!document.getElementById('screen-dungeon').classList.contains('active')) return;
+  const nx=dungeon.px+dx, ny=dungeon.py+dy;
+  if(nx<0||nx>=COLS||ny<0||ny>=ROWS) return;
+  if(dungeon.grid[ny][nx]==='wall') return;
+  const key=nx+','+ny;
+  const ent=dungeon.entities[key];
+  if(ent && ent.type==='enemy'){
+    startBattle(ent, key);
+    return;
+  }
+  if(ent && ent.type==='chest' && !ent.opened){
+    openChest(ent,key);
+    return;
+  }
+  dungeon.px=nx; dungeon.py=ny;
+  if(dungeon.grid[ny][nx]==='stairs'){
+    modal('階段', `<div>地下${dungeon.floor}階の階段を見つけた。<br>次の階へ進みますか?</div>`,
+      [['進む', ()=>{closeModal(); enterFloor(dungeon.floor+1);}], ['やめる', closeModal]]);
+    return;
+  }
+  renderDungeon();
+}
+
+document.addEventListener('keydown', e=>{
+  if(!document.getElementById('screen-dungeon').classList.contains('active')) return;
+  if(e.key==='ArrowUp') tryMove(0,-1);
+  if(e.key==='ArrowDown') tryMove(0,1);
+  if(e.key==='ArrowLeft') tryMove(-1,0);
+  if(e.key==='ArrowRight') tryMove(1,0);
+});
+
+function renderDungeon(){
+  const c=document.getElementById('dungeonCanvas'), ctx=c.getContext('2d');
+  ctx.imageSmoothingEnabled=false;
+  for(let y=0;y<ROWS;y++){
+    for(let x=0;x<COLS;x++){
+      const t=dungeon.grid[y][x];
+      const ox=x*TILE, oy=y*TILE;
+      if(t==='wall'){
+        ctx.fillStyle='#0c1220'; ctx.fillRect(ox,oy,TILE,TILE);
+        ctx.fillStyle='#182238'; ctx.fillRect(ox+2,oy+2,TILE-4,TILE-4);
+      } else {
+        ctx.fillStyle='#232342'; ctx.fillRect(ox,oy,TILE,TILE);
+        ctx.fillStyle='#2b2b52'; ctx.fillRect(ox,oy,TILE,1); ctx.fillRect(ox,oy,1,TILE);
+      }
+    }
+  }
+  Object.entries(dungeon.entities).forEach(([key,ent])=>{
+    const [x,y]=key.split(',').map(Number);
+    const ox=x*TILE+(TILE-32)/2, oy=y*TILE+(TILE-32)/2;
+    if(ent.type==='enemy'){
+      drawSprite(ctx, ENEMIES[ent.ekey].sprite, ox, oy, 4);
+    } else if(ent.type==='chest' && !ent.opened){
+      drawSprite(ctx, 'chest', ox, oy, 4);
+    }
+  });
+  if(dungeon.isBoss && dungeon.grid[dungeon.py]===undefined){} // no-op guard
+  // stairs sprite overlay
+  for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+    if(dungeon.grid[y][x]==='stairs'){
+      drawSprite(ctx,'stairs', x*TILE, y*TILE, 4);
+    }
+  }
+  // player
+  drawSprite(ctx, player.sprite, dungeon.px*TILE, dungeon.py*TILE, 4);
+
+  document.getElementById('hudLeft').textContent = `地下${dungeon.floor}階  Lv.${player.level} ${player.name}`;
+  document.getElementById('hudRight').textContent = `💰${player.gold}G`;
+  updateDungeonBars();
+}
+
+function updateDungeonBars(){
+  const hp=player.base.hp, mhp=totalMaxHp(player), mp=player.base.mp, mmp=totalMaxMp(player);
+  document.getElementById('dHpText').textContent=`${hp} / ${mhp}`;
+  document.getElementById('dMpText').textContent=`${mp} / ${mmp}`;
+  document.getElementById('dHpBar').style.width=(hp/mhp*100)+'%';
+  document.getElementById('dMpBar').style.width=(mp/mmp*100)+'%';
+}
+
+function ownedItemNames(){
+  const p=player;
+  return new Set([p.equip.weapon,p.equip.armor,p.equip.accessory,
+    ...p.bag.weapons,...p.bag.armors,...p.bag.accessories].filter(Boolean).map(it=>it.name));
+}
+function addToBag(item){
+  if(item.cat==='weapon') player.bag.weapons.push(item);
+  if(item.cat==='armor') player.bag.armors.push(item);
+  if(item.cat==='accessory') player.bag.accessories.push(item);
+}
+function openChest(ent,key){
+  ent.opened=true;
+  const roll=Math.random();
+  let msg='';
+  const tier=clamp(dungeon.floor,1,5);
+  const uniqueChance = dungeon.floor>=3 ? Math.min(0.05+(dungeon.floor-3)*0.03, 0.18) : 0;
+
+  if(roll<0.35){
+    const g=rnd(8,18)*tier; player.gold+=g;
+    msg=`宝箱から <b style="color:var(--gold)">${g}G</b> を見つけた!`;
+  } else if(roll<0.6){
+    if(Math.random()<0.5){ player.inv.potion++; msg='宝箱から <b>ポーション</b> を見つけた!'; }
+    else { player.inv.ether++; msg='宝箱から <b>エーテル</b> を見つけた!'; }
+  } else if(Math.random()<uniqueChance){
+    const avail = UNIQUES.filter(u=>!ownedItemNames().has(u.name));
+    if(avail.length===0){
+      const g=rnd(20,40)*tier; player.gold+=g;
+      msg=`宝箱から <b style="color:var(--gold)">${g}G</b> を見つけた!`;
+    } else {
+      const item=pick(avail);
+      addToBag(item);
+      msg=`宝箱から <b style="color:#ffd76a">✦ユニーク装備✦ ${item.name}</b> を見つけた!!<br>(必要Lv.${item.reqLv})<br>「じょうたい」画面から装備できる。`;
+    }
+  } else {
+    const type=pick(['weapon','armor','accessory']);
+    const t=clamp(tier + (Math.random()<0.3?1:0), 1, 5);
+    let item;
+    if(type==='weapon') item=WEAPONS[t-1];
+    else if(type==='armor') item=ARMORS[t-1];
+    else item=ACCS[t-1];
+    addToBag(item);
+    const rarityTag = item.rarity==='rare' ? '<span style="color:#4ecdc4;">✦レア</span> ' : '';
+    msg=`宝箱から ${rarityTag}<b style="color:var(--gold)">${item.name}</b> を見つけた!<br>(必要Lv.${item.reqLv})<br>「じょうたい」画面から装備できる。`;
+  }
+  renderDungeon();
+  modal('宝箱', `<div>${msg}</div>`, [['OK', closeModal]]);
+}
+
+/* =========================================================
+   STATUS / INVENTORY MODAL
+   ========================================================= */
+function openStatus(){
+  const p=player;
+  let html = `
+    <div class="row" style="gap:14px; margin-bottom:8px;">
+      <canvas id="statusSprite" width="56" height="56"></canvas>
+      <div class="stat-mini" style="font-size:12px;">
+        <span>Lv ${p.level}</span><span>EXP ${p.xp}/${p.xpNext}</span>
+        <span>HP ${p.base.hp}/${totalMaxHp(p)}</span><span>MP ${p.base.mp}/${totalMaxMp(p)}</span>
+        <span>攻撃 ${totalAtk(p)}</span><span>防御 ${totalDef(p)}</span>
+        <span>魔力 ${totalMag(p)}</span><span>素早 ${p.base.spd}</span>
+      </div>
+    </div>
+    <div class="small" style="margin-bottom:4px;">装備中</div>
+    <div id="equippedList"></div>
+    <div class="small" style="margin:8px 0 4px;">道具</div>
+    <div class="item-line"><span>ポーション x${p.inv.potion} (HP回復)</span><button onclick="useFieldItem('potion')">使う</button></div>
+    <div class="item-line"><span>エーテル x${p.inv.ether} (MP回復)</span><button onclick="useFieldItem('ether')">使う</button></div>
+    <div class="small" style="margin:8px 0 4px;">未装備の防具・武器・装飾品</div>
+    <div id="bagList"></div>
+  `;
+  modal('じょうたい', html, [['閉じる', closeModal]]);
+  const cv=document.getElementById('statusSprite'); const ctx=cv.getContext('2d');
+  drawSprite(ctx,p.sprite,4,4,6);
+  renderBag();
+}
+const RARITY_COLOR={normal:'var(--text)', rare:'#4ecdc4', unique:'#ffd76a'};
+const RARITY_LABEL={normal:'', rare:'✦レア ', unique:'✦ユニーク ' };
+const STAT_LABEL={atk:'攻撃',def:'防御',mag:'魔力',hp:'HP',mp:'MP'};
+function itemStatText(it){
+  return Object.entries(it).filter(([k])=>STAT_LABEL[k]!==undefined)
+    .map(([k,v])=>`${STAT_LABEL[k]}+${v}`).join(' ');
+}
+function itemLine(it, cat, actionLabel, onAction){
+  const div=document.createElement('div'); div.className='item-line';
+  const color=RARITY_COLOR[it.rarity]||'var(--text)';
+  const rarityLabel=RARITY_LABEL[it.rarity]||'';
+  const specialTxt = it.special ? `<br><span class="small" style="color:#f5b942;">✨${it.special.desc}</span>` : '';
+  const label=document.createElement('div');
+  label.innerHTML=`<span style="color:${color};">${rarityLabel}${it.name}</span> <span class="small">[必要Lv.${it.reqLv}]</span><br>
+    <span class="small">${itemStatText(it)}</span>${specialTxt}`;
+  div.appendChild(label);
+  if(actionLabel){
+    const btn=document.createElement('button'); btn.textContent=actionLabel;
+    const locked = player.level < it.reqLv;
+    if(locked) btn.disabled=true;
+    btn.onclick=onAction;
+    div.appendChild(btn);
+  }
+  return div;
+}
+function renderBag(){
+  const p=player;
+  const eqEl=document.getElementById('equippedList');
+  if(eqEl){
+    eqEl.innerHTML='';
+    const slots=[['weapon','武器'],['armor','防具'],['accessory','装飾']];
+    slots.forEach(([cat,label])=>{
+      const it=p.equip[cat];
+      if(!it){ const div=document.createElement('div'); div.className='item-line'; div.innerHTML=`<span>${label}: なし</span>`; eqEl.appendChild(div); return; }
+      eqEl.appendChild(itemLine(it, cat, null, null));
+    });
+  }
+  const el=document.getElementById('bagList'); if(!el) return;
+  el.innerHTML='';
+  const rows=[
+    ...p.bag.weapons.map((it,i)=>({it,cat:'weapon',i})),
+    ...p.bag.armors.map((it,i)=>({it,cat:'armor',i})),
+    ...p.bag.accessories.map((it,i)=>({it,cat:'accessory',i}))
+  ];
+  if(rows.length===0){ el.innerHTML='<div class="small">持っていない</div>'; return; }
+  rows.forEach(r=>{
+    const locked = player.level < r.it.reqLv;
+    el.appendChild(itemLine(r.it, r.cat, locked?`Lv不足`:'装備', ()=>{ if(!locked) equipFromBag(r.cat,r.i); }));
+  });
+}
+function equipFromBag(cat,i){
+  const p=player;
+  const bagKey = cat==='weapon'?'weapons':cat==='armor'?'armors':'accessories';
+  const it=p.bag[bagKey][i];
+  if(player.level < it.reqLv) return;
+  p.bag[bagKey].splice(i,1);
+  if(p.equip[cat]) p.bag[bagKey].push(p.equip[cat]);
+  p.equip[cat]=it;
+  openStatus();
+}
+function useFieldItem(kind){
+  const p=player;
+  if(kind==='potion'){
+    if(p.inv.potion<=0) return;
+    p.inv.potion--; p.base.hp=clamp(p.base.hp+30,0,totalMaxHp(p));
+  } else {
+    if(p.inv.ether<=0) return;
+    p.inv.ether--; p.base.mp=clamp(p.base.mp+18,0,totalMaxMp(p));
+  }
+  openStatus();
+  if(document.getElementById('screen-dungeon').classList.contains('active')) updateDungeonBars();
+}
+function useItemInField(){ openStatus(); }
+
+/* =========================================================
+   MODAL SYSTEM
+   ========================================================= */
+function modal(title, bodyHtml, buttons){
+  document.getElementById('modalTitle').textContent=title;
+  document.getElementById('modalBody').innerHTML=bodyHtml;
+  const bwrap=document.getElementById('modalButtons'); bwrap.innerHTML='';
+  buttons.forEach(([label,fn],i)=>{
+    const b=document.createElement('button'); b.textContent=label;
+    if(i===0) b.className='primary grow'; else b.className='grow';
+    b.onclick=fn; bwrap.appendChild(b);
+  });
+  document.getElementById('modalOverlay').classList.add('active');
+}
+function closeModal(){ document.getElementById('modalOverlay').classList.remove('active'); }
+
+/* =========================================================
+   BATTLE
+   ========================================================= */
+let battleAnimReq=null;
+function startBattle(ent, key){
+  const edata=ENEMIES[ent.ekey];
+  battle={
+    ekey:ent.ekey, name:edata.name, sprite:edata.sprite,
+    hp:ent.hp, maxHp:edata.hp, atk:edata.atk, def:edata.def, xp:edata.xp, gold:edata.gold,
+    isBoss:!!edata.boss, entKey:key,
+    turn:'player', menu:'main', defending:false, playerDefBuff:false,
+    log:[], t:0, flashPlayer:0, flashEnemy:0
+  };
+  document.getElementById('battleFloorLabel').textContent=`地下${dungeon.floor}階`;
+  document.getElementById('battleEnemyName').textContent=battle.name+(battle.isBoss?' (BOSS)':'');
+  document.getElementById('battlePlayerName').textContent=player.name;
+  addLog(battle.isBoss ? `${battle.name}が立ちはだかる!` : `${battle.name}が現れた!`);
+  showScreen('screen-battle');
+  updateBattleBars();
+  applyTurnStartEffects();
+  renderBattleMenu();
+  startBattleAnim();
+}
+function addLog(t){
+  battle.log.push(t);
+  if(battle.log.length>30) battle.log.shift();
+  const el=document.getElementById('battleLog');
+  el.innerHTML=battle.log.map(l=>`<div>${l}</div>`).join('');
+  el.scrollTop=el.scrollHeight;
+}
+function updateBattleBars(){
+  document.getElementById('battleHpText').textContent=`${player.base.hp} / ${totalMaxHp(player)}`;
+  document.getElementById('battleMpText').textContent=`${player.base.mp} / ${totalMaxMp(player)}`;
+  document.getElementById('battleHpBar').style.width=(player.base.hp/totalMaxHp(player)*100)+'%';
+  document.getElementById('battleMpBar').style.width=(player.base.mp/totalMaxMp(player)*100)+'%';
+}
+function startBattleAnim(){
+  const c=document.getElementById('battleCanvas'), ctx=c.getContext('2d');
+  ctx.imageSmoothingEnabled=false;
+  function loop(){
+    if(!battle) return;
+    battle.t+=1;
+    ctx.clearRect(0,0,c.width,c.height);
+    const grad=ctx.createLinearGradient(0,0,0,c.height);
+    grad.addColorStop(0,'#20203c'); grad.addColorStop(1,'#0f0f1b');
+    ctx.fillStyle=grad; ctx.fillRect(0,0,c.width,c.height);
+    for(let i=0;i<8;i++){ ctx.fillStyle='rgba(255,255,255,0.04)'; ctx.fillRect(i*40, c.height-10, 20,2); }
+    const bob=Math.sin(battle.t/12)*3;
+    const scale = battle.isBoss?11:9;
+    const ex=(c.width-8*scale)/2, ey=30+bob;
+    drawSprite(ctx, battle.sprite, ex, ey, scale, battle.flashEnemy>0);
+    if(battle.flashEnemy>0) battle.flashEnemy--;
+    drawSprite(ctx, player.sprite, 18, c.height-56, 6, battle.flashPlayer>0);
+    if(battle.flashPlayer>0) battle.flashPlayer--;
+    battleAnimReq=requestAnimationFrame(loop);
+  }
+  loop();
+}
+function stopBattleAnim(){ if(battleAnimReq) cancelAnimationFrame(battleAnimReq); battleAnimReq=null; }
+
+function renderBattleMenu(){
+  const el=document.getElementById('battleMenu'); el.innerHTML='';
+  const disabled = battle.turn!=='player';
+  if(battle.menu==='main'){
+    const opts=[
+      ['たたかう',()=>doAttack()],
+      ['とくぎ',()=>{battle.menu='skill'; renderBattleMenu();}],
+      ['まもる',()=>doDefend()],
+      ['どうぐ',()=>{battle.menu='item'; renderBattleMenu();}],
+      ['にげる',()=>doFlee()]
+    ];
+    opts.forEach(([label,fn])=>{
+      const b=document.createElement('button'); b.textContent=label; b.disabled=disabled;
+      b.onclick=fn; el.appendChild(b);
+    });
+  } else if(battle.menu==='skill'){
+    const skills=activeSkills(player);
+    skills.forEach(sk=>{
+      const b=document.createElement('button');
+      b.textContent=`${sk.name} (MP${sk.mp})`;
+      b.disabled = disabled || player.base.mp<sk.mp;
+      b.onclick=()=>doSkill(sk);
+      el.appendChild(b);
+    });
+    const back=document.createElement('button'); back.textContent='もどる';
+    back.onclick=()=>{battle.menu='main'; renderBattleMenu();};
+    el.appendChild(back);
+  } else if(battle.menu==='item'){
+    const b1=document.createElement('button'); b1.textContent=`ポーション x${player.inv.potion}`;
+    b1.disabled = disabled || player.inv.potion<=0; b1.onclick=()=>doItem('potion');
+    const b2=document.createElement('button'); b2.textContent=`エーテル x${player.inv.ether}`;
+    b2.disabled = disabled || player.inv.ether<=0; b2.onclick=()=>doItem('ether');
+    const back=document.createElement('button'); back.textContent='もどる';
+    back.onclick=()=>{battle.menu='main'; renderBattleMenu();};
+    el.appendChild(b1); el.appendChild(b2); el.appendChild(back);
+  }
+}
+
+function calcDamage(atk, def, mult){
+  const raw = atk*mult - def*0.5;
+  return Math.max(1, Math.round(raw + rnd(-2,2)));
+}
+
+function finalizePlayerDamage(rawDmg, opts={}){
+  const sp=getSpecials(player);
+  let dmg=rawDmg, crit=false;
+  if(opts.forceCrit) crit=true;
+  else if(!opts.noCrit && Math.random()<0.12+sp.crit/100) crit=true;
+  if(crit) dmg=Math.round(dmg*1.5);
+  if(sp.burn>0) dmg+=sp.burn;
+  let healText='';
+  if(sp.lifesteal>0){
+    const heal=Math.round(dmg*sp.lifesteal/100);
+    if(heal>0){ player.base.hp=clamp(player.base.hp+heal,0,totalMaxHp(player)); healText=` (吸収+${heal}HP)`; }
+  }
+  return {dmg, crit, healText};
+}
+function doAttack(){
+  if(battle.turn!=='player') return;
+  const base = calcDamage(totalAtk(player), battle.def, 1.0);
+  const {dmg,crit,healText} = finalizePlayerDamage(base);
+  applyDamageToEnemy(dmg, (crit?'会心の一撃! ':'')+`${battle.name}に${dmg}のダメージ!${healText}`);
+}
+function doSkill(sk){
+  if(battle.turn!=='player' || player.base.mp<sk.mp) return;
+  player.base.mp-=sk.mp;
+  battle.menu='main';
+  if(sk.type==='atk'){
+    const base=calcDamage(totalAtk(player), battle.def, sk.mult);
+    const {dmg,crit,healText}=finalizePlayerDamage(base, {forceCrit:sk.crit});
+    applyDamageToEnemy(dmg, `${sk.name}! ${(crit&&!sk.crit)?'会心の一撃! ':''}${battle.name}に${dmg}のダメージ!${healText}`);
+  } else if(sk.type==='magic'){
+    const base=Math.max(1, Math.round(totalMag(player)*sk.mult - battle.def*0.3 + rnd(-2,2)));
+    const {dmg,healText}=finalizePlayerDamage(base, {noCrit:true});
+    applyDamageToEnemy(dmg, `${sk.name}! ${battle.name}に${dmg}のダメージ!${healText}`);
+  } else if(sk.type==='atkmulti'){
+    let total=0;
+    for(let i=0;i<sk.hits;i++) total+=calcDamage(totalAtk(player), battle.def, sk.mult);
+    const {dmg,healText}=finalizePlayerDamage(total, {noCrit:true});
+    applyDamageToEnemy(dmg, `${sk.name}! ${sk.hits}回攻撃、合計${dmg}のダメージ!${healText}`);
+  } else if(sk.type==='heal'){
+    const heal=Math.round(totalMag(player)*sk.mult+10);
+    player.base.hp=clamp(player.base.hp+heal,0,totalMaxHp(player));
+    addLog(`${sk.name}! HPが${heal}回復した。`);
+    updateBattleBars(); renderBattleMenu();
+    setTimeout(enemyTurn,650);
+  } else if(sk.type==='buffdef'){
+    battle.playerDefBuff=true;
+    addLog(`${sk.name}! 次の攻撃のダメージが半減する。`);
+    renderBattleMenu();
+    setTimeout(enemyTurn,650);
+  } else if(sk.type==='steal'){
+    const bonus=rnd(3,10);
+    player.gold+=bonus;
+    addLog(`${sk.name}! ${bonus}Gを盗んだ。`);
+    renderBattleMenu();
+    setTimeout(enemyTurn,650);
+  }
+}
+function doItem(kind){
+  if(battle.turn!=='player') return;
+  battle.menu='main';
+  if(kind==='potion'){
+    if(player.inv.potion<=0) return;
+    player.inv.potion--; player.base.hp=clamp(player.base.hp+30,0,totalMaxHp(player));
+    addLog('ポーションを使った。HPが30回復!');
+  } else {
+    if(player.inv.ether<=0) return;
+    player.inv.ether--; player.base.mp=clamp(player.base.mp+18,0,totalMaxMp(player));
+    addLog('エーテルを使った。MPが18回復!');
+  }
+  updateBattleBars(); renderBattleMenu();
+  setTimeout(enemyTurn,650);
+}
+function doDefend(){
+  if(battle.turn!=='player') return;
+  battle.playerDefBuff=true;
+  addLog('身構えた。次の攻撃のダメージが半減する。');
+  renderBattleMenu();
+  setTimeout(enemyTurn,650);
+}
+function doFlee(){
+  if(battle.turn!=='player') return;
+  if(battle.isBoss){ addLog('ボスから逃げることはできない!'); renderBattleMenu(); return; }
+  if(Math.random()<0.7){
+    addLog('うまく逃げ切った。');
+    stopBattleAnim();
+    setTimeout(()=>{ battle=null; showScreen('screen-dungeon'); renderDungeon(); }, 700);
+  } else {
+    addLog('逃げられなかった!');
+    battle.turn='enemy';
+    renderBattleMenu();
+    setTimeout(enemyTurn,650);
+  }
+}
+
+function applyDamageToEnemy(dmg, logtxt){
+  battle.turn='enemy'; battle.menu='main';
+  battle.hp=Math.max(0,battle.hp-dmg);
+  battle.flashEnemy=10;
+  addLog(logtxt);
+  renderBattleMenu();
+  if(battle.hp<=0){
+    setTimeout(winBattle,500);
+  } else {
+    setTimeout(enemyTurn,700);
+  }
+}
+
+function enemyTurn(){
+  if(!battle || battle.hp<=0) return;
+  let dmg=calcDamage(battle.atk, totalDef(player), 1.0);
+  if(battle.playerDefBuff){ dmg=Math.round(dmg*0.5); battle.playerDefBuff=false; }
+  player.base.hp=clamp(player.base.hp-dmg,0,totalMaxHp(player));
+  battle.flashPlayer=10;
+  addLog(`${battle.name}の攻撃! ${dmg}のダメージを受けた。`);
+  updateBattleBars();
+  if(player.base.hp<=0){
+    setTimeout(gameOver,600);
+    return;
+  }
+  const sp=getSpecials(player);
+  if(sp.thorns>0){
+    battle.hp=Math.max(0,battle.hp-sp.thorns);
+    battle.flashEnemy=10;
+    addLog(`装備の効果で${battle.name}に${sp.thorns}の反射ダメージ!`);
+    if(battle.hp<=0){
+      setTimeout(winBattle,500);
+      return;
+    }
+  }
+  battle.turn='player'; battle.menu='main';
+  applyTurnStartEffects();
+  renderBattleMenu();
+}
+
+function winBattle(){
+  stopBattleAnim();
+  const xp=battle.xp, gold=rnd(battle.gold[0], battle.gold[1]);
+  player.xp+=xp; player.gold+=gold;
+  delete dungeon.entities[battle.entKey];
+  let leveled=[];
+  while(player.xp>=player.xpNext){
+    player.xp-=player.xpNext;
+    player.level++;
+    const g=player.growth;
+    player.base.maxHp+=g.hp; player.base.maxMp+=g.mp;
+    player.base.atk+=g.atk; player.base.def+=g.def; player.base.mag+=g.mag; player.base.spd+=g.spd;
+    player.base.hp=totalMaxHp(player); player.base.mp=totalMaxMp(player);
+    player.xpNext=30+player.level*22;
+    leveled.push(player.level);
+  }
+  const wasBoss=battle.isBoss;
+  battle=null;
+
+  let body=`<div>${wasBoss?'ボスを倒した!':'敵を倒した!'}<br>経験値 +${xp}　ゴールド +${gold}G</div>`;
+  if(leveled.length){
+    body+=`<div style="margin-top:8px; color:var(--gold);">レベルアップ! Lv.${leveled[leveled.length-1]} になった!<br>HP/MPが全回復した。</div>`;
+  }
+  showScreen('screen-dungeon');
+  renderDungeon();
+  if(wasBoss){
+    // convert boss tile into stairs -> trigger victory on step
+    dungeon.grid[Number(dungeon.bossTile.split(',')[1])][Number(dungeon.bossTile.split(',')[0])]='victory';
+    body+=`<div style="margin-top:8px;">道が開けた。先へ進むと真のエンディングだ。</div>`;
+  }
+  modal(wasBoss?'勝利!':'せんとう しょうり', body, [['OK', ()=>{ closeModal(); checkVictoryTile(); }]]);
+}
+function checkVictoryTile(){
+  if(dungeon.isBoss && dungeon.grid[dungeon.py] && dungeon.grid[dungeon.py][dungeon.px]==='victory'){
+    victory(); return;
+  }
+}
+
+/* override tryMove to support 'victory' tile */
+const _origTryMove = tryMove;
+tryMove = function(dx,dy){
+  if(!document.getElementById('screen-dungeon').classList.contains('active')) return;
+  const nx=dungeon.px+dx, ny=dungeon.py+dy;
+  if(nx<0||nx>=COLS||ny<0||ny>=ROWS) return;
+  if(dungeon.grid[ny][nx]==='wall') return;
+  const key=nx+','+ny;
+  const ent=dungeon.entities[key];
+  if(ent && ent.type==='enemy'){ startBattle(ent,key); return; }
+  if(ent && ent.type==='chest' && !ent.opened){ openChest(ent,key); return; }
+  dungeon.px=nx; dungeon.py=ny;
+  const tile=dungeon.grid[ny][nx];
+  if(tile==='stairs'){
+    modal('階段', `<div>地下${dungeon.floor}階の階段を見つけた。<br>次の階へ進みますか?</div>`,
+      [['進む', ()=>{closeModal(); enterFloor(dungeon.floor+1);}], ['やめる', closeModal]]);
+    return;
+  }
+  if(tile==='victory'){ victory(); return; }
+  renderDungeon();
+};
+
+function gameOver(){
+  stopBattleAnim();
+  battle=null;
+  modal('ゲームオーバー', `<div>Lv.${player.level} ${player.name} は地下${dungeon.floor}階で倒れた…<br>ここまで集めたゴールド: ${player.gold}G</div>`,
+    [['タイトルへもどる', ()=>{ closeModal(); location.reload(); }]]);
+}
+function victory(){
+  modal('🏆 CLEAR!', `<div>おめでとう!<br>${player.name}(Lv.${player.level}) はダンジョンを踏破した!<br>最終ゴールド: ${player.gold}G</div>`,
+    [['もう一度遊ぶ', ()=>{ closeModal(); location.reload(); }]]);
+}
+</script>
+</body>
+</html>
