@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>PIXEL DUNGEON ~ ドット絵ハクスラ ~</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Zen+Maru+Gothic:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0f0f1b;
+    --panel:#1a1a2e;
+    --panel-light:#232342;
+    --border:#4a4a6a;
+    --gold:#f5b942;
+    --gold-dark:#c98f2a;
+    --hp:#e94560;
+    --mp:#4ecdc4;
+    --text:#eaeaea;
+    --dim:#8a8aa0;
+    --accent:#f5b942;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent; user-select:none;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font-family:'Zen Maru Gothic','Press Start 2P',monospace;
+    height:100%; overflow:hidden;}
+  #app{
+    max-width:420px; margin:0 auto; height:100vh; max-height:100vh;
+    display:flex; flex-direction:column;
+    background:
+      repeating-linear-gradient(rgba(255,255,255,0.02) 0px, rgba(255,255,255,0.02) 1px, transparent 1px, transparent 3px),
+      linear-gradient(180deg,#0f0f1b,#151528);
+    position:relative; overflow:hidden;
+    border-left:2px solid var(--border); border-right:2px solid var(--border);
+  }
+  .pixel-font{font-family:'Press Start 2P',monospace;}
+  .screen{flex:1; display:none; flex-direction:column; overflow:hidden; padding:10px;}
+  .screen.active{display:flex;}
+
+  /* ---------- common ---------- */
+  h1,h2,h3{margin:0; font-weight:700;}
+  .title-jp{font-family:'Press Start 2P',monospace;}
+  button{
+    font-family:'Zen Maru Gothic',sans-serif; cursor:pointer;
+    background:var(--panel-light); color:var(--text);
+    border:2px solid var(--border);
+    border-radius:2px;
+    padding:10px 8px;
+    font-size:14px;
+    box-shadow: inset -2px -2px 0 rgba(0,0,0,0.35), inset 2px 2px 0 rgba(255,255,255,0.05);
+    transition: transform .05s;
+  }
+  button:active{transform:translateY(1px); box-shadow:none;}
+  button:disabled{opacity:.35; cursor:default;}
+  button.primary{background:var(--gold-dark); border-color:var(--gold); color:#1a1206; font-weight:700;}
+  .panel{
+    background:var(--panel); border:2px solid var(--border); border-radius:3px;
+    box-shadow: inset -2px -2px 0 rgba(0,0,0,0.4), inset 2px 2px 0 rgba(255,255,255,0.04);
+    padding:8px;
+  }
+  .row{display:flex; gap:6px;}
+  .col{display:flex; flex-direction:column; gap:6px;}
+  .grow{flex:1;}
+  .center{display:flex; align-items:center; justify-content:center;}
+  .small{font-size:11px; color:var(--dim);}
+  .barwrap{background:#000; border:1px solid var(--border); height:10px; border-radius:2px; overflow:hidden; position:relative;}
+  .barfill{height:100%; transition:width .35s ease;}
+  .hpbar{background:linear-gradient(#ff6b81,var(--hp));}
+  .mpbar{background:linear-gradient(#7ee8e0,var(--mp));}
+  .xpbar{background:linear-gradient(#ffe066,var(--gold));}
+  canvas{image-rendering:pixelated; image-rendering:crisp-edges; display:block;}
+
+  /* ---------- title ---------- */
+  #screen-title{align-items:center; justify-content:center; text-align:center; gap:18px;}
+  .logo-canvas{margin:0 auto;}
+  .blink{animation:blink 1.1s infinite;}
+  @keyframes blink{0%,49%{opacity:1;}50%,100%{opacity:0;}}
+
+  /* ---------- class select ---------- */
+  .class-card{display:flex; gap:10px; align-items:center; cursor:pointer;}
+  .class-card.selected{outline:2px solid var(--gold);}
+  .stat-mini{display:grid; grid-template-columns:1fr 1fr; gap:2px 10px; font-size:11px; color:var(--dim);}
+
+  /* ---------- dungeon ---------- */
+  #dungeonHUD{display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:11px;}
+  #dungeonCanvasWrap{display:flex; justify-content:center; margin:4px 0;}
+  #dpad{display:grid; grid-template-columns:44px 44px 44px; grid-template-rows:40px 40px 40px; gap:4px; margin:0 auto; justify-content:center;}
+  #dpad button{padding:0; font-size:16px; display:flex; align-items:center; justify-content:center;}
+  .ghost{visibility:hidden;}
+  #actionRow{display:flex; gap:6px; margin-top:8px;}
+
+  /* ---------- battle ---------- */
+  #battleCanvasWrap{display:flex; justify-content:center;}
+  #battleLog{height:56px; overflow-y:auto; font-size:12px; line-height:1.5; padding:6px 8px;}
+  #battleMenu{display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:6px;}
+  #battleMenu button{font-size:13px;}
+  .statline{display:flex; justify-content:space-between; font-size:11px; margin-bottom:2px;}
+
+  /* ---------- modal ---------- */
+  #modalOverlay{
+    position:absolute; inset:0; background:rgba(5,5,15,0.82);
+    display:none; align-items:center; justify-content:center; padding:20px; z-index:50;
+  }
+  #modalOverlay.active{display:flex;}
+  #modalBox{max-width:340px; width:100%;}
+  #modalBox h3{margin-bottom:8px; color:var(--gold);}
+  #modalBody{font-size:13px; line-height:1.7; margin-bottom:10px;}
+  #modalButtons{display:flex; gap:6px; flex-wrap:wrap;}
+  .item-line{display:flex; justify-content:space-between; align-items:center; padding:6px 4px; border-bottom:1px solid var(--border); font-size:12px;}
+  .item-line button{font-size:11px; padding:5px 8px;}
+
+  ::-webkit-scrollbar{width:6px;}
+  ::-webkit-scrollbar-thumb{background:var(--border); border-radius:3px;}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- TITLE -->
+  <div class="screen active" id="screen-title">
+    <canvas id="logoCanvas" class="logo-canvas" width="280" height="120"></canvas>
+    <div class="title-jp" style="font-size:11px; color:var(--gold); letter-spacing:1px;">PIXEL DUNGEON</div>
+    <div class="small">ドット絵ターン制ハクスラRPG</div>
+    <button class="primary blink" style="margin-top:10px;" onclick="goClassSelect()">▶ はじめる</button>
+  </div>
+
+  <!-- CLASS SELECT -->
+  <div class="screen" id="screen-class">
+    <h3 class="title-jp" style="font-size:12px; color:var(--gold); margin-bottom:10px;">職業をえらぶ</h3>
+    <div class="col" id="classList"></div>
+    <div class="row" style="margin-top:10px;">
+      <button class="grow primary" id="classConfirmBtn" disabled onclick="confirmClass()">この職業で出発する</button>
+    </div>
+  </div>
+
+  <!-- DUNGEON -->
+  <div class="screen" id="screen-dungeon">
+    <div id="dungeonHUD" class="panel">
+      <div id="hudLeft"></div>
+      <div id="hudRight"></div>
+    </div>
+    <div class="panel" style="margin-top:6px;">
+      <div class="statline"><span>HP</span><span id="dHpText"></span></div>
+      <div class="barwrap"><div class="barfill hpbar" id="dHpBar"></div></div>
+      <div class="statline" style="margin-top:4px;"><span>MP</span><span id="dMpText"></span></div>
+      <div class="barwrap"><div class="barfill mpbar" id="dMpBar"></div></div>
+    </div>
+    <div id="dungeonCanvasWrap"><canvas id="dungeonCanvas" width="352" height="288"></canvas></div>
+    <div class="row" style="justify-content:space-between; align-items:center;">
+      <div id="dpad">
+        <div class="ghost"></div><button onclick="tryMove(0,-1)">▲</button><div class="ghost"></div>
+        <button onclick="tryMove(-1,0)">◀</button><button onclick="openStatus()">■</button><button onclick="tryMove(1,0)">▶</button>
+        <div class="ghost"></div><button onclick="tryMove(0,1)">▼</button><div class="ghost"></div>
+      </div>
+      <div class="col" style="width:100px;">
+        <button onclick="openStatus()">📜 じょうたい</button>
+        <button onclick="useItemInField()">🧪 どうぐ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BATTLE -->
+  <div class="screen" id="screen-battle">
+    <div class="panel row" style="justify-content:space-between; margin-bottom:6px; font-size:11px;">
+      <span id="battleFloorLabel"></span><span id="battleEnemyName"></span>
+    </div>
+    <div id="battleCanvasWrap"><canvas id="battleCanvas" width="320" height="150"></canvas></div>
+    <div class="panel" style="margin-top:6px;">
+      <div class="statline"><span id="battlePlayerName"></span><span id="battleHpText"></span></div>
+      <div class="barwrap"><div class="barfill hpbar" id="battleHpBar"></div></div>
+      <div class="statline" style="margin-top:4px;"><span>MP</span><span id="battleMpText"></span></div>
+      <div class="barwrap"><div class="barfill mpbar" id="battleMpBar"></div></div>
+    </div>
+    <div class="panel" id="battleLog" style="margin-top:6px;"></div>
+    <div id="battleMenu"></div>
+  </div>
+
+  <!-- MODAL -->
+  <div id="modalOverlay">
+    <div id="modalBox" class="panel">
+      <h3 class="title-jp" id="modalTitle" style="font-size:12px;"></h3>
+      <div id="modalBody"></div>
+      <div id="modalButtons"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+/* =========================================================
+   PIXEL DUNGEON - retro turn-based hack & slash
+   ========================================================= */
+
+/* ---------- palette ---------- */
+const PAL = {
+  K:'#0f0f1b', S:'#f2c9a1', s:'#d9a066', H:'#6b4423', h:'#4a2f18',
+  R:'#e94560', r:'#b8324a', B:'#4ecdc4', b:'#2f9c94', G:'#f5b942', g:'#c98f2a',
+  W:'#f5f5f5', w:'#9a9ab0', P:'#8a6fd8', p:'#5c4a9e', E:'#6bcf7f', e:'#3fa25a',
+  N:'#8b5a2b', n:'#5c3a1a', X:'#1a1a2e', Y:'#ffe066', O:'#e8e0d0', o:'#b8ae9c',
+  D:'#e0392f', d:'#8f1c17', C:'#c98f2a'
+};
+
+const SPR = {
+  warrior:[
+   ".KKKKK..","KKSSSSK.","KSSXSXKK",".KSSSSK.",".KRRRRK.","KRRRRRRK",".K.KK.K.",".KK..KK."],
+  mage:[
+   "..KKK...",".KPPPK..",".KSXSK..",".KSSSK..",".KBBBK..","KBBBBBK.",".K.KK.K.",".KK..KK."],
+  thief:[
+   ".KKKKK..",".KhhhhK.",".KSXSXK.",".KSSSSK.",".KGGGGK.","KGGGGGGK",".K.KK.K.","..K..K.."],
+  slime:[
+   "........","..EEEE..",".EEEEEE.","EEEEEEEE","EEXEEXEE","EEEEEEEE",".EE..EE.","........"],
+  bat:[
+   "........",".w....w.","ww.KK.ww","wwwKKwww",".wwXXww.","..wwww..","...ww...","........"],
+  goblin:[
+   "........",".KEEEK..",".KEXEK..",".KEEEK..",".KnnnK..","KnnnnnK.",".K.KK.K.","..K..K.."],
+  skeleton:[
+   "........",".KOOOK..",".KOXOK..",".KOOOK..",".KwwwK..","KwwwwwK.",".K.KK.K.","........"],
+  orc:[
+   "........","KEEEEEK.","KEXEXEK.","KEEEEEK.","KnnnnnK.","KnnnnnnK",".K.KK.K.",".KK..KK."],
+  wraith:[
+   "........","..PPPP..",".PPPPPP.","PPPYPYPP","PPPPPPPP",".PP..PP.","..P..P..","........"],
+  dragon:[
+   "..DDDD..",".DDDDDD.","DDYDDYDD","DDDDDDDD","dDDDDDDd",".dDDDDd.","..d..d..","..d..d.."],
+  chest:[
+   "........",".NNNNNN.",".NGGGGN.",".NNNNNN.",".N....N.",".NNNNNN.","........","........"],
+  stairs:[
+   "........","......ww",".....www","....wwww","...wwwww","..wwwwww",".wwwwwww","wwwwwwww"]
+};
+
+function drawSprite(ctx, key, ox, oy, px, flash){
+  const s = SPR[key]; if(!s) return;
+  for(let r=0;r<8;r++){
+    for(let c=0;c<8;c++){
+      const ch = s[r][c]; if(ch==='.') continue;
+      ctx.fillStyle = flash ? '#ffffff' : PAL[ch];
+      ctx.fillRect(ox+c*px, oy+r*px, px, px);
+    }
+  }
+}
+
+/* ---------- data ---------- */
+const WEAPONS=[
+  {tier:1,reqLv:1, name:'木の剣',atk:2, special:null},
+  {tier:2,reqLv:3, name:'鉄の剣',atk:5, special:{type:'crit',value:5,desc:'会心率+5%'}},
+  {tier:3,reqLv:6, name:'鋼の剣',atk:9, special:{type:'lifesteal',value:8,desc:'与ダメージの8%を吸収'}},
+  {tier:4,reqLv:9, name:'魔剣',atk:14, mag:3, special:{type:'burn',value:3,desc:'攻撃時に+3の追加ダメージ'}},
+  {tier:5,reqLv:12,name:'伝説の剣',atk:20, special:{type:'crit',value:12,desc:'会心率+12%'}}
+].map(w=>({...w, cat:'weapon', rarity: w.tier<=3?'normal':'rare'}));
+
+const ARMORS=[
+  {tier:1,reqLv:1, name:'布の服',def:2, special:null},
+  {tier:2,reqLv:3, name:'革鎧',def:4, special:{type:'regen',value:2,desc:'毎ターンHPが2回復'}},
+  {tier:3,reqLv:6, name:'鎖帷子',def:7, special:{type:'thorns',value:3,desc:'被弾時に3ダメージ反射'}},
+  {tier:4,reqLv:9, name:'鋼鉄鎧',def:11, hp:10, special:{type:'thorns',value:5,desc:'被弾時に5ダメージ反射'}},
+  {tier:5,reqLv:12,name:'竜鱗鎧',def:16, hp:15, special:{type:'regen',value:5,desc:'毎ターンHPが5回復'}}
+].map(a=>({...a, cat:'armor', rarity: a.tier<=3?'normal':'rare'}));
+
+const ACCS=[
+  {tier:1,reqLv:1, name:'木の指輪',hp:5, special:null},
+  {tier:2,reqLv:3, name:'銀の指輪',hp:10,mp:5, special:{type:'mpregen',value:2,desc:'毎ターンMPが2回復'}},
+  {tier:3,reqLv:6, name:'魔法の護符',mp:10,mag:2, special:{type:'mpregen',value:3,desc:'毎ターンMPが3回復'}},
+  {tier:4,reqLv:9, name:'竜の鱗',hp:20,def:3, special:{type:'thorns',value:4,desc:'被弾時に4ダメージ反射'}},
+  {tier:5,reqLv:12,name:'伝説の宝珠',hp:30,mp:15,atk:3, special:{type:'lifesteal',value:10,desc:'与ダメージの10%を吸収'}}
+].map(a=>({...a, cat:'accessory', rarity: a.tier<=3?'normal':'rare'}));
+
+/* low-drop-rate unique equipment, found deep in the dungeon */
+const UNIQUES=[
+  {cat:'weapon', reqLv:8, name:'業火の剣・イグニス', atk:26, special:{type:'burn',value:6,desc:'攻撃時に+6の追加ダメージ'}},
+  {cat:'weapon', reqLv:7, name:'裂空の双牙', atk:22, special:{type:'crit',value:20,desc:'会心率+20%'}},
+  {cat:'armor', reqLv:8, name:'不動の大盾', def:20, hp:10, special:{type:'thorns',value:8,desc:'被弾時に8ダメージ反射'}},
+  {cat:'armor', reqLv:6, name:'月影のローブ', def:12, special:{type:'regen',value:6,desc:'毎ターンHPが6回復'}},
+  {cat:'accessory', reqLv:10, name:'竜王の紋章', atk:5,def:5,mag:5,hp:20,mp:10, special:null},
+  {cat:'accessory', reqLv:6, name:'古の知恵の輪', mag:6,mp:15, special:{type:'mpregen',value:5,desc:'毎ターンMPが5回復'}}
+].map(u=>({...u, tier:5, rarity:'unique'}));
+
+const CLASSES = {
+  warrior:{name:'戦士', sprite:'warrior', desc:'高いHPと攻撃力で正面から戦う。',
+    base:{maxHp:34,maxMp:8,atk:9,def:6,mag:1,spd:4},
+    growth:{hp:8,mp:2,atk:2,def:2,mag:0,spd:1},
+    skills:[
+      {name:'強打',mp:3,type:'atk',mult:1.8,desc:'渾身の一撃を放つ'},
+      {name:'鉄壁',mp:4,type:'buffdef',desc:'次の相手の攻撃を半減する'},
+      {name:'渾身の一撃',mp:8,type:'atk',mult:3.0,desc:'全力の大技'}]},
+  mage:{name:'魔法使い', sprite:'mage', desc:'魔法とMPを駆使する高火力アタッカー。',
+    base:{maxHp:21,maxMp:22,atk:4,def:3,mag:10,spd:5},
+    growth:{hp:4,mp:6,atk:1,def:1,mag:3,spd:1},
+    skills:[
+      {name:'ファイア',mp:5,type:'magic',mult:2.0,desc:'炎の魔法で攻撃する'},
+      {name:'ヒール',mp:6,type:'heal',mult:1.6,desc:'HPを回復する'},
+      {name:'メテオ',mp:11,type:'magic',mult:3.2,desc:'隕石を落とす大魔法'}]},
+  thief:{name:'盗賊', sprite:'thief', desc:'素早さとテクニックで戦う。',
+    base:{maxHp:25,maxMp:11,atk:7,def:4,mag:2,spd:9},
+    growth:{hp:5,mp:3,atk:2,def:1,mag:1,spd:2},
+    skills:[
+      {name:'連撃',mp:4,type:'atkmulti',hits:2,mult:1.0,desc:'2回連続で攻撃する'},
+      {name:'かすめ取り',mp:3,type:'steal',desc:'敵から追加ゴールドを盗む'},
+      {name:'奇襲',mp:7,type:'atk',mult:2.6,crit:true,desc:'必ず急所を突く一撃'}]}
+};
+
+const ENEMIES = {
+  slime:{name:'スライム', sprite:'slime', hp:12, atk:3, def:1, xp:6, gold:[2,5], min:1},
+  bat:{name:'コウモリ', sprite:'bat', hp:10, atk:4, def:0, xp:7, gold:[2,6], min:1},
+  goblin:{name:'ゴブリン', sprite:'goblin', hp:19, atk:5, def:2, xp:11, gold:[4,9], min:2},
+  skeleton:{name:'スケルトン', sprite:'skeleton', hp:25, atk:7, def:3, xp:16, gold:[6,12], min:3},
+  orc:{name:'オーク', sprite:'orc', hp:33, atk:9, def:4, xp:23, gold:[10,18], min:3},
+  wraith:{name:'レイス', sprite:'wraith', hp:29, atk:11, def:2, xp:29, gold:[12,20], min:4},
+  dragon:{name:'古龍ドラゴン', sprite:'dragon', hp:95, atk:14, def:6, xp:150, gold:[100,150], min:5, boss:true}
+};
+
+const COLS=11, ROWS=9, TILE=32;
+
+/* ---------- global state ---------- */
+let player=null, dungeon=null, battle=null;
+
+/* ---------- utility ---------- */
+function rnd(a,b){return Math.floor(Math.random()*(b-a+1))+a;}
+function pick(arr){return arr[Math.floor(Math.random()*arr.length)];}
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+/* =========================================================
+   SCREEN NAV
+   ========================================================= */
+function showScreen(id){
+  document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+}
+
+/* =========================================================
+   TITLE
+   ========================================================= */
+function drawLogo(){
+  const c=document.getElementById('logoCanvas'), ctx=c.getContext('2d');
+  ctx.clearRect(0,0,c.width,c.height);
+  ctx.imageSmoothingEnabled=false;
+  const icons=['warrior','slime','chest','skeleton','mage','dragon'];
+  icons.forEach((k,i)=>{
+    drawSprite(ctx,k, 10+i*44, 30, 5);
+  });
+  ctx.fillStyle='#4a4a6a';
+  ctx.fillRect(0,90,c.width,2);
+}
+drawLogo();
+
+/* =========================================================
+   CLASS SELECT
+   ========================================================= */
+let chosenClass=null;
+function goClassSelect(){
+  const list=document.getElementById('classList'); list.innerHTML='';
+  Object.entries(CLASSES).forEach(([key,c])=>{
+    const div=document.createElement('div');
+    div.className='class-card panel'; div.id='card-'+key;
+    div.onclick=()=>selectClass(key);
+    const canvas=document.createElement('canvas'); canvas.width=48; canvas.height=48;
+    const ctx=canvas.getContext('2d'); drawSprite(ctx,c.sprite,4,4,5);
+    div.appendChild(canvas);
+    const info=document.createElement('div'); info.className='grow';
+    info.innerHTML=`<b style="color:var(--gold);font-size:13px;">${c.name}</b>
+      <div class="small" style="margin:3px 0;">${c.desc}</div>
+      <div class="stat-mini">
+        <span>HP ${c.base.maxHp}</span><span>MP ${c.base.maxMp}</span>
+        <span>攻撃 ${c.base.atk}</span><span>防御 ${c.base.def}</span>
+        <span>魔力 ${c.base.mag}</span><span>素早 ${c.base.spd}</span>
+      </div>`;
+    div.appendChild(info);
+    list.appendChild(div);
+  });
+  showScreen('screen-class');
+}
+function selectClass(key){
+  chosenClass=key;
+  document.querySelectorAll('.class-card').forEach(el=>el.classList.remove('selected'));
+  document.getElementById('card-'+key).classList.add('selected');
+  document.getElementById('classConfirmBtn').disabled=false;
+}
+function confirmClass(){
+  const c=CLASSES[chosenClass];
+  player={
+    job:chosenClass, name:c.name, sprite:c.sprite,
+    level:1, xp:0, xpNext:40,
+    base:{...c.base, hp:c.base.maxHp, mp:c.base.maxMp},
+    growth:c.growth,
+    allSkills:c.skills,
+    gold:15,
+    equip:{weapon:WEAPONS[0], armor:ARMORS[0], accessory:null},
+    inv:{potion:2, ether:1},
+    bag:{weapons:[], armors:[], accessories:[]}
+  };
+  dungeon={floor:0};
+  enterFloor(1);
+}
+
+/* ---------- derived stats ---------- */
+function sumEquipStat(p, key){
+  return (p.equip.weapon?.[key]||0) + (p.equip.armor?.[key]||0) + (p.equip.accessory?.[key]||0);
+}
+function totalMaxHp(p){return p.base.maxHp + sumEquipStat(p,'hp');}
+function totalMaxMp(p){return p.base.maxMp + sumEquipStat(p,'mp');}
+function totalAtk(p){return p.base.atk + sumEquipStat(p,'atk');}
+function totalDef(p){return p.base.def + sumEquipStat(p,'def');}
+function totalMag(p){return p.base.mag + sumEquipStat(p,'mag');}
+function getSpecials(p){
+  const s={crit:0, lifesteal:0, thorns:0, regen:0, mpregen:0, burn:0};
+  [p.equip.weapon,p.equip.armor,p.equip.accessory].forEach(it=>{
+    if(it && it.special){
+      const sp=it.special;
+      if(sp.type in s) s[sp.type]+=sp.value;
+    }
+  });
+  return s;
+}
+function applyTurnStartEffects(){
+  const sp=getSpecials(player);
+  let msgs=[];
+  if(sp.regen>0){ const before=player.base.hp; player.base.hp=clamp(player.base.hp+sp.regen,0,totalMaxHp(player)); if(player.base.hp>before) msgs.push(`装備の効果でHPが${sp.regen}回復した。`); }
+  if(sp.mpregen>0){ const before=player.base.mp; player.base.mp=clamp(player.base.mp+sp.mpregen,0,totalMaxMp(player)); if(player.base.mp>before) msgs.push(`装備の効果でMPが${sp.mpregen}回復した。`); }
+  msgs.forEach(m=>addLog(m));
+  updateBattleBars();
+}
+function activeSkills(p){
+  const th=[1,3,6];
+  return p.allSkills.filter((s,i)=> p.level>=th[i]);
+}
+
+/* =========================================================
+   DUNGEON GENERATION
+   ========================================================= */
+function bfsDist(grid, sx, sy){
+  const dist=Array(ROWS).fill().map(()=>Array(COLS).fill(-1));
+  dist[sy][sx]=0; const q=[[sx,sy]];
+  while(q.length){
+    const [x,y]=q.shift();
+    [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx,dy])=>{
+      const nx=x+dx, ny=y+dy;
+      if(nx>=0&&nx<COLS&&ny>=0&&ny<ROWS&&grid[ny][nx]!=='wall'&&dist[ny][nx]===-1){
+        dist[ny][nx]=dist[y][x]+1; q.push([nx,ny]);
+      }
+    });
+  }
+  return dist;
+}
+
+function enterFloor(n){
+  const grid=Array(ROWS).fill().map(()=>Array(COLS).fill('wall'));
